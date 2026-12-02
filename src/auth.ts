@@ -148,18 +148,20 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         async redirect({ url, baseUrl }) {
             return sanitizeRedirectUrl(url, baseUrl)
         },
-        async jwt({ token, user }) {
-            if (user) {
-                // Fetch the latest user data from DB to ensure role is correct (especially after first registration)
+        async jwt({ token, user, trigger }) {
+            const userId = user?.id ?? (typeof token.id === "string" ? token.id : undefined)
+            if (userId && (user || trigger === "update")) {
+                // Refresh on sign-in and after explicit professional registration.
+                // Client-supplied update data cannot set the role or user ID.
                 const dbUser = await prisma.user.findUnique({
-                    where: { id: user.id },
+                    where: { id: userId },
                     select: { id: true, role: true }
                 })
                 
                 if (dbUser) {
                     token.role = dbUser.role
                     token.id = dbUser.id
-                } else {
+                } else if (user) {
                     token.role = (user as any).role
                     token.id = user.id
                 }
@@ -186,19 +188,17 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             }
             return session
         },
-        async signIn({ user, account, profile }) {
+        async signIn({ user }) {
             // A plain sign-in NEVER changes the role of an existing user. The
             // role of an account is decided when the account is created (or
             // by the explicit "professional registration"), never by a cookie
             // that the browser could have modified.
-            const cookieStore = await cookies()
-
             if (user.id) {
                 await keepRoleOnSignIn(user.id)
             }
 
-            // The hint is not needed any more.
-            cookieStore.delete("pending_role")
+            // Auth.js calls this BEFORE createUser. Keep the role hint until
+            // the new account has consumed it; clear it in the signIn event.
             return true
         },
         authorized({ auth, request: { nextUrl } }) {
@@ -221,6 +221,10 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         },
     },
     events: {
+        async signIn() {
+            const cookieStore = await cookies()
+            cookieStore.delete("pending_role")
+        },
         async createUser({ user }) {
             const cookieStore = await cookies()
             // The account was just created: the role of the sign in form is

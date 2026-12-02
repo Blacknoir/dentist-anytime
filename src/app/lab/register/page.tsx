@@ -1,12 +1,15 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import Link from "next/link"
-import { useSession } from "next-auth/react"
+import { useRouter } from "next/navigation"
+import { signOut, useSession } from "next-auth/react"
 import { ArrowRight, Building2, Stethoscope, UserRound } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { signInWithGoogleLab, type LabRole } from "@/app/actions/lab-auth"
+import { joinLabRole, signInWithGoogleLab, type LabRole } from "@/app/actions/lab-auth"
+import { ROLE_LABELS } from "@/lib/roles"
+import { errorMessage } from "@/lib/error-message"
 
 const ROLES: {
     role: LabRole
@@ -39,12 +42,33 @@ const ROLES: {
 ]
 
 export default function LabRegisterPage() {
-    const { data: session, status } = useSession()
+    const router = useRouter()
+    const { data: session, status, update } = useSession()
     const [pending, setPending] = useState<LabRole | null>(null)
+    const [isPending, startTransition] = useTransition()
+    const [error, setError] = useState<string | null>(null)
+    const currentRole = (session?.user as { role?: string } | undefined)?.role
 
-    const handleSignIn = async (role: LabRole) => {
+    const handleSignIn = (role: LabRole) => {
         setPending(role)
-        await signInWithGoogleLab(role)
+        setError(null)
+        startTransition(async () => {
+            if (status !== "authenticated") {
+                await signInWithGoogleLab(role)
+                return
+            }
+            try {
+                await joinLabRole(role)
+                // Refresh the JWT from the database, never from a client role.
+                await update({})
+                router.push(role === "DESIGNER" ? "/lab/designer" : "/lab/cases")
+                router.refresh()
+            } catch (err) {
+                setError(errorMessage(err))
+            } finally {
+                setPending(null)
+            }
+        })
     }
 
     return (
@@ -53,8 +77,8 @@ export default function LabRegisterPage() {
                 <div className="text-center max-w-2xl mx-auto">
                     <h1 className="text-3xl md:text-4xl font-bold text-gray-900">Εγγραφή στο Dentora Lab</h1>
                     <p className="text-gray-600 mt-3">
-                        Διάλεξε πώς θέλεις να χρησιμοποιείς την πλατφόρμα. Μπορείς να αλλάξεις ρόλο αργότερα —
-                        ο λογαριασμός σου μένει ο ίδιος.
+                        Διάλεξε πώς θέλεις να χρησιμοποιείς την πλατφόρμα.
+                        Αν έχεις ήδη λογαριασμό, μπορείς να ενεργοποιήσεις το επαγγελματικό σου προφίλ εδώ.
                     </p>
                 </div>
 
@@ -62,14 +86,17 @@ export default function LabRegisterPage() {
                     <div className="mt-6 mx-auto max-w-2xl rounded-2xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800 flex flex-wrap items-center justify-between gap-3">
                         <span>
                             Είσαι ήδη συνδεδεμένος ως{" "}
-                            <strong>{(session.user as any)?.role}</strong>.
+                            <strong>{currentRole ? ROLE_LABELS[currentRole] ?? currentRole : "χρήστης"}</strong>.
+                            {currentRole === "PATIENT" && " Επίλεξε παρακάτω CAD Designer για να δημιουργήσεις επαγγελματικό προφίλ."}
                         </span>
                         <div className="flex gap-2">
-                            <Button size="sm" variant="outline" asChild>
-                                <Link href="/lab/cases">Οι εργασίες μου</Link>
-                            </Button>
-                            <Button size="sm" asChild>
-                                <Link href="/lab/new">Νέα εργασία</Link>
+                            {currentRole !== "PATIENT" && (
+                                <Button size="sm" variant="outline" asChild>
+                                    <Link href={currentRole === "DESIGNER" ? "/lab/designer" : "/lab/cases"}>Οι εργασίες μου</Link>
+                                </Button>
+                            )}
+                            <Button size="sm" variant="outline" onClick={() => signOut({ callbackUrl: "/lab/register" })}>
+                                Αλλαγή λογαριασμού
                             </Button>
                         </div>
                     </div>
@@ -98,10 +125,10 @@ export default function LabRegisterPage() {
                                     </ul>
                                     <Button
                                         className="w-full mt-auto"
-                                        disabled={pending !== null}
+                                        disabled={pending !== null || isPending || status === "loading"}
                                         onClick={() => handleSignIn(item.role)}
                                     >
-                                        {pending === item.role ? "Αναμονή..." : "Συνέχεια με Google"}
+                                        {pending === item.role ? "Αναμονή..." : status === "authenticated" ? "Συνέχεια ως " + item.title : "Συνέχεια με Google"}
                                         {pending !== item.role && <ArrowRight className="h-4 w-4 ml-2" />}
                                     </Button>
                                 </CardContent>
@@ -109,6 +136,8 @@ export default function LabRegisterPage() {
                         )
                     })}
                 </div>
+
+                {error && <p role="alert" className="mt-6 text-center text-sm text-red-600">{error}</p>}
 
                 <p className="text-center text-xs text-gray-400 mt-10">
                     Με την εγγραφή αποδέχεσαι τους όρους χρήσης και την πολιτική απορρήτου της πλατφόρμας.

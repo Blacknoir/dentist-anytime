@@ -158,6 +158,18 @@ describe("the professional registration of the Lab", () => {
         ).toBe(1)
     })
 
+    it("lets an existing patient explicitly register as a CAD designer without creating a second account", async () => {
+        const patient = await createUser("PATIENT", "patient-designer@dentora.gr")
+        session.userId = patient.id
+
+        const { joinLabRole } = await import("@/app/actions/lab-auth")
+        expect(await joinLabRole("DESIGNER")).toMatchObject({ ok: true, role: "DESIGNER" })
+        expect((await prisma.user.findUniqueOrThrow({ where: { id: patient.id } })).role).toBe("DESIGNER")
+        expect(await prisma.user.count({ where: { email: patient.email } })).toBe(1)
+        expect(await prisma.designerProfile.count({ where: { userId: patient.id } })).toBe(1)
+        expect(await joinLabRole("DESIGNER")).toMatchObject({ alreadyRegistered: true })
+    })
+
     it("is idempotent", async () => {
         const patient = await createUser("PATIENT", "patient2@dentora.gr")
         session.userId = patient.id

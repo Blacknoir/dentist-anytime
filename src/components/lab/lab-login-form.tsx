@@ -39,7 +39,7 @@ export function LabLoginForm({
     hasProfile?: boolean
 }) {
     const router = useRouter()
-    const { status } = useSession()
+    const { status, update } = useSession()
     const [email, setEmail] = useState("")
     const [password, setPassword] = useState("")
     const [pending, setPending] = useState<string | null>(null)
@@ -63,6 +63,7 @@ export function LabLoginForm({
         try {
             const result = await joinLabRole(role)
             if (result?.ok) {
+                await update({})
                 router.push(role === "DESIGNER" ? "/lab/designer" : "/lab/cases")
                 router.refresh()
             }
